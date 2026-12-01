@@ -8307,7 +8307,7 @@ function refreshLesson(){
   if(me<0){$('lesson-guide').textContent='Spectating · River Crossing';return}const player=state.players.find(p=>p.id===me);if(!player||!state.heroes.length)return;const book=rosterFor(player);if(onlineRound()){lessonRally=state.lessonPeople?.[me]?.rally||0;lessonSkill=tempoWait(me)}for(const b of document.querySelectorAll('[data-kind]')){const type=b.dataset.kind,stock=book.stocks[type];b.textContent=({mace:'Maces',spear:'Spears',archer:'Archers'})[type]+' '+(type===book.active?liveCompany(me).length:stock.fresh+stock.veterans.length+state.units.filter(u=>u.returning&&u.hp>0&&u.owner===me&&u.type===type).length);b.setAttribute('aria-pressed',type===book.active)}
   $('lesson-skill').hidden=book.active==='mace';$('lesson-skill').textContent=book.active==='archer'?'Aim volley':'Brace';$('lesson-skill').disabled=lessonSkill>0&&book.active==='spear';
   $('lesson-view').textContent=firstPerson?'Map [Tab]':'First person [Tab]';$('lesson-rush').textContent=rushView?(rushView.phase==='aim'?'Confirm rush [B]':'Leave rush [B]'):'Rush [B]';
-  $('lesson-cross').hidden=!firstPerson||!!rushView;$('lesson-evolve').hidden=!veteran();$('lesson-evolve').textContent='Evolve · free';$('lesson-rally').disabled=lessonRally>0||myHero().hp<=0;$('lesson-rally').textContent=lessonRally?'Rally '+Math.ceil(lessonRally)+'s':'Rally';
+  $('lesson-cross').hidden=!firstPerson||!!rushView;$('lesson-evolve').hidden=!veteran();if(veteran())$('lesson-evolve').textContent='Evolve '+companyName(veteran().type);$('lesson-rally').disabled=lessonRally>0||myHero().hp<=0;$('lesson-rally').textContent=lessonRally?'Rally '+Math.ceil(lessonRally)+'s':'Rally';
   $('lesson-guide').textContent=rushView?(rushView.phase==='aim'?'Aim the route · click or press B to charge':'Following your company'):volleyAim?'Click the battlefield to place your volley':firstPerson?'WASD move · right-drag to look · click to swing':shield(1-player.team)?'Take the enemy watchtower · B for troop view':'Shield broken · attack the enemy King';
   if(performance.now()>rewardUntil){if(rewardBatch){notifyWin('✦ '+rewardBatch+' company takedown'+(rewardBatch===1?'':'s'));rewardBatch=0}else $('lesson-reward').hidden=true}
 }
@@ -8464,22 +8464,35 @@ action=function(id,a){
  return classroomOrder(id,a)
 };
 
-// Classroom progression is per soldier. The renderer's level field remains the model tier.
+// Each player owns one persistent XP pool per company type. Unit level selects the model.
 const lessonsPerLevel={mace:12,spear:14,archer:16};
 const postTypes=[
   {name:'Forge',direction:'North',stat:'damage',bonus:15,color:'#ffad75'},
   {name:'Stables',direction:'Center',stat:'speed',bonus:18,color:'#83e4ba'},
   {name:'Lookout',direction:'South',stat:'range',bonus:20,color:'#9acbff'}
 ];
-const soldierLevel=u=>Math.min(10,1+Math.floor(troopXP(u)/lessonsPerLevel[u.type]));
+function companyRecord(owner,type){
+  const players=state.companyProgress??={};
+  const byType=players[owner]??={};
+  return byType[type]??={xp:0,evolved:false,revision:0};
+}
+function companyLevel(record,type){return Math.min(10,1+Math.floor(record.xp/lessonsPerLevel[type]))}
 const evolutionName=u=>({mace:'Morningstar',spear:'Lancer',archer:'Flaming Archer'})[u.type];
+const companyName=type=>({mace:'Mace company',spear:'Spear company',archer:'Archer company'})[type];
 const inPost=u=>Number.isInteger(u.post)&&u.post>=0;
 const frontLine=id=>liveCompany(id).filter(u=>!inPost(u));
-const canEvolve=u=>u&&u.level<3&&soldierLevel(u)===10;
-let inspectId=null,observedPromotion='',panelOpen=false;
-function inspected(){const group=liveCompany(me);return group.find(u=>u.id===selected[0])||group.find(u=>u.id===inspectId)||group.reduce((best,u)=>!best||troopXP(u)>troopXP(best)?u:best,null)}
-veteran=function(){const u=inspected();return canEvolve(u)?u:liveCompany(me).find(canEvolve)};
-promoteVeteran=function(){const u=veteran();if(u)command({kind:'upgrade',id:u.id})};
+let panelOpen=false;
+function companyReady(owner,type){
+  const record=companyRecord(owner,type);
+  return !record.evolved&&!record.pending&&companyLevel(record,type)===10
+}
+veteran=function(){const u=liveCompany(me)[0];return u&&companyReady(me,u.type)?u:null};
+promoteVeteran=function(){const u=veteran();if(u)command({kind:'upgrade',id:u.id,type:u.type})};
+function applyCompanyModel(u){
+  if(u.level===3)return;
+  while(u.level<3)advanceRank(u);
+  nameElite(u)
+}
 function splitPosts(owner,count,first){
   const company=liveCompany(owner),p=state.players.find(p=>p.id===owner);
   if(!p)return;
@@ -8487,6 +8500,7 @@ function splitPosts(owner,count,first){
   company.sort((a,b)=>Number(previously.has(b.id))-Number(previously.has(a.id))||a.id-b.id);
   const plan=(state.postPlans??={})[owner]={count,first,type:rosterFor(p).active};
   company.forEach((u,i)=>{
+    delete u.burstGoal;delete u.rushUntil;delete u.lineSlot;
     if(i<count){u.post=(first+i)%3;delete u.fireZone;delete u.lineSlot;u.chargeFor=0}
     else delete u.post;
   });
@@ -8495,18 +8509,26 @@ function splitPosts(owner,count,first){
   plan.fieldSize=company.length;
 }
 function staffed(index,team){return state?.postBuffs?.[team]?.[index]===true}
+const meleeImpulse=applyKnockback;
+applyKnockback=function(target,attacker,weapon){
+  if(lessonActive&&attacker?.type==='archer'&&!attacker.hero)return;
+  meleeImpulse(target,attacker,weapon)
+};
 const companyStats=stats;
 stats=function(u){
   const s=companyStats(u);if(!lessonActive||!Object.hasOwn(lessonsPerLevel,u.type))return s;
-  const growth=soldierLevel(u)-1+(u.level===3?9:0);
+  const record=companyRecord(u.owner,u.type),growth=companyLevel(record,u.type)-1+(record.evolved?9:0);
   s.dmg*= (1+.04*growth)*(staffed(0,u.team)?1.15:1);
   s.speed*= .72*(1+.01*growth)*(staffed(1,u.team)?1.18:1)*(u.rushUntil<state.remaining?1.95:1);
   s.range*=staffed(2,u.team)?1.2:1;return s
 };
 const lessonXP=gainXP;
-gainXP=function(u,n){const before=u&&Object.hasOwn(lessonsPerLevel,u.type)?soldierLevel(u):0;lessonXP(u,n);
-  if(!lessonActive||!before||soldierLevel(u)<=before)return;
-  u.levelUpAt=state.remaining;u.levelUpTo=soldierLevel(u);u.levelUpSerial=(u.levelUpSerial||0)+1;
+gainXP=function(u,amount){
+  if(!lessonActive)return lessonXP(u,amount);
+  if(!u||u.hp<=0||!Object.hasOwn(lessonsPerLevel,u.type)||!Number.isFinite(amount)||amount<=0)return;
+  const r=companyRecord(u.owner,u.type),before=companyLevel(r,u.type);
+  r.xp=Math.min(9*lessonsPerLevel[u.type],r.xp+amount);
+  if(companyLevel(r,u.type)>before){r.levelUpAt=state.remaining;r.revision++}
 };
 function formRush(p,a){
   const ids=new Set(a.ids||frontLine(p.id).map(u=>u.id)),group=frontLine(p.id).filter(u=>ids.has(u.id));if(!group.length)return;
@@ -8517,7 +8539,7 @@ function formRush(p,a){
   group.forEach((u,i)=>{const side=(i%cols-(cols-1)/2)*32,row=Math.floor(i/cols)*33;
     u.lineSlot={x:cfClamp(c.x-dy*side-dx*row,36,W-36),y:cfClamp(c.y+dx*side-dy*row,36,H-36)};
     if(u.lineSlot.x>1130&&u.lineSlot.x<1270&&!onBridge(u.lineSlot.y))u.lineSlot.x=p.team?1300:1100;
-    delete u.fireZone;u.chargeFor=0;
+    delete u.fireZone;delete u.burstGoal;delete u.rushUntil;u.chargeFor=0;
   });
   (state.rushRanks??={})[p.id]={phase:'form',target:{x:a.x,y:a.y},ids:group.map(u=>u.id),at:state.remaining}
 }
@@ -8526,14 +8548,21 @@ function launchRanks(p){
   const group=frontLine(p.id).filter(u=>r.ids.includes(u.id)&&u.lineSlot);
   if(r.phase==='charge'){if(r.at-state.remaining>4)delete state.rushRanks[p.id];return}
   if(!group.length){delete state.rushRanks[p.id];return}
-  if(r.at-state.remaining<.9||group.some(u=>dist(u,u.lineSlot)>23))return;
+  const assembled=r.at-state.remaining;
+  if(assembled<.9||(assembled<3&&group.some(u=>dist(u,u.lineSlot)>23)))return;
   giveOrder(p,{order:'charge',ids:group.map(u=>u.id),...r.target});
-  for(const u of group){delete u.lineSlot;u.rushUntil=state.remaining-4}
+  for(const u of group){delete u.lineSlot;u.retreat=false;u.rushUntil=state.remaining-4;u.burstGoal={x:u.tx,y:u.ty}}
   r.phase='charge';r.at=state.remaining;
 }
 const companyUnitOrder=updateUnitOrder;
 updateUnitOrder=function(u,dt){
   companyUnitOrder(u,dt);if(!lessonActive||u.returning)return;
+  if(u.burstGoal){
+    if(u.rushUntil<state.remaining&&!inPost(u)){
+      u.order='move';u.retreat=true;u.tx=u.burstGoal.x;u.ty=u.burstGoal.y;return
+    }
+    delete u.burstGoal;delete u.rushUntil;u.retreat=false;u.order='attack'
+  }
   const post=inPost(u)&&state.points[u.post],target=u.lineSlot||post;
   if(!target)return;u.tx=target.x+(post?(u.id%3-1)*22:0);u.ty=target.y+(post?(Math.floor(u.id/3)%3-1)*22:0);
   u.order='move';u.retreat=!!u.lineSlot||dist(u,target)>76;delete u.fireZone;
@@ -8544,22 +8573,27 @@ function clusterFor(company){
   let best=[];for(const unit of company){const near=company.filter(u=>dist(unit,u)<=185);if(near.length>best.length)best=near}return rushCenter(best)
 }
 const cineDuration=3.6;
-function queueEvolution(id,unitId){
-  const u=liveCompany(id).find(u=>u.id===unitId);if(!canEvolve(u))return;
-  const queue=state.evolutionQueue??=[];if(state.evolutionShot?.unit===unitId&&!state.evolutionShot.done||queue.some(q=>q.unit===unitId))return;
-  queue.push({owner:id,unit:unitId})
+function queueEvolution(owner,unitId,requestedType){
+  const group=liveCompany(owner),type=group.find(u=>u.id===unitId)?.type||requestedType;
+  if(!group.length||type!==group[0].type||!companyReady(owner,type))return;
+  companyRecord(owner,type).pending=true;
+  (state.evolutionQueue??=[]).push({owner,type,...clusterFor(group),team:group[0].team})
 }
 function evolveTick(){
   const shot=state.evolutionShot;
   if(shot&&!shot.done){
     if(shot.at-state.remaining<cineDuration)return;
-    const p=state.players.find(p=>p.id===shot.owner),u=state.units.find(u=>u.id===shot.unit)||Object.values(rosterFor(p).stocks).flatMap(k=>k.veterans).find(u=>u.id===shot.unit);
-    if(u&&u.hp>0&&canEvolve(u)){while(u.level<3)advanceRank(u);nameElite(u);u.xp=0;u.hp=u.max}
+    const r=companyRecord(shot.owner,shot.type);
+    r.evolved=true;r.pending=false;r.xp=0;r.revision++;
+    const p=state.players.find(p=>p.id===shot.owner);
+    const reserve=rosterFor(p).stocks[shot.type].veterans;
+    for(const u of [...state.units,...reserve])if(u.owner===shot.owner&&u.type===shot.type&&u.hp>0)applyCompanyModel(u);
     shot.done=true;return
   }
   if(shot&&shot.at-state.remaining<cineDuration+1.6)return;
-  const q=state.evolutionQueue?.shift();if(!q)return;const group=liveCompany(q.owner),u=group.find(u=>u.id===q.unit);if(!canEvolve(u))return;
-  state.evolutionShot={...q,...clusterFor(group),team:u.team,type:u.type,at:state.remaining,serial:(shot?.serial||0)+1,done:false};
+  const q=state.evolutionQueue?.shift();if(!q)return;
+  const group=liveCompany(q.owner).filter(u=>u.type===q.type);
+  state.evolutionShot={...q,...(group.length?clusterFor(group):{}),at:state.remaining,serial:(shot?.serial||0)+1,done:false}
 }
 const outpostActionBase=action;
 action=function(id,a){
@@ -8569,17 +8603,15 @@ action=function(id,a){
     const first=state.points.slice(0,3).findIndex(pt=>pt.x===a.x&&pt.y===a.y),own=new Set(a.ids||[]);
     splitPosts(id,group.filter(u=>own.has(u.id)).length,Math.max(0,first));return
   }
-  if(['upgrade','evolve'].includes(a.kind)){queueEvolution(id,a.id);return}
+  if(['upgrade','evolve'].includes(a.kind)){queueEvolution(id,a.id,a.type);return}
   if(a.kind==='order'&&a.order==='charge'&&Number.isFinite(a.x)&&Number.isFinite(a.y)){formRush(state.players.find(p=>p.id===id),a);return}
   if(['move','order','archerArea','switchCompany','buy'].includes(a.kind)){
-    for(const u of group)delete u.lineSlot;
+    for(const u of group){delete u.lineSlot;delete u.burstGoal;delete u.rushUntil}
     if(state.rushRanks)delete state.rushRanks[id];
   }
   if(['order','move'].includes(a.kind)){const ids=new Set(a.ids||group.map(u=>u.id));a={...a,ids:frontLine(id).filter(u=>ids.has(u.id)).map(u=>u.id)}}
   return outpostActionBase(id,a)
 };
-const companyBeforeDamage=hurt;
-hurt=function(t,n,a){if(state?.evolutionShot&&state.evolutionShot.unit===t.id&&!state.evolutionShot.done)return false;return companyBeforeDamage(t,n,a)};
 const companyStep=tick;
 tick=function(dt){
   if(lessonActive&&state?.running){
@@ -8589,9 +8621,9 @@ tick=function(dt){
       const plan=state.postPlans?.[p.id],group=liveCompany(p.id);
       if(plan&&(plan.type!==rosterFor(p).active||group.filter(inPost).length!==Math.min(plan.count,group.length)))splitPosts(p.id,plan.count,plan.first);
       launchRanks(p);
-      for(const u of group)gainXP(u,dt*.65);
+      if(group.length)gainXP(group[0],dt*.65);
     }evolveTick()
-  }companyStep(dt)
+  }companyStep(dt);if(lessonActive&&state?.running){for(const u of state.units)if(u.hp>0&&state.companyProgress?.[u.owner]?.[u.type]?.evolved)applyCompanyModel(u)}
 };
 function showPosts(){
   if(!state?.running||me<0)return;
@@ -8610,25 +8642,25 @@ function postPreview(){
 function companyPanel(){
   const active=lessonActive&&state?.running&&me>=0&&myHero();
   $('xp-card').hidden=!active;if(!active){panelOpen=false;$('posts-panel').hidden=true;return}
-  const u=inspected();
-  if(u){
-    const lv=soldierLevel(u),cost=lessonsPerLevel[u.type],xp=Math.floor(troopXP(u)),earned=lv===10?cost:xp%cost;
-    $('xp-name').textContent=(u.level===3?evolutionName(u):names[u.type][0])+' #'+u.id+' · Lv '+lv+'/10';
-    $('xp-fill').max=cost;$('xp-fill').value=earned;
-    $('xp-value').textContent=(lv===10?'Max level':earned+'/'+cost+' XP')+' · +'+4*(lv-1+(u.level===3?9:0))+'% damage · +'+(lv-1+(u.level===3?9:0))+'% speed';
-    $('xp-card').title='Each level grants +4% damage and +1% march speed. Gain XP in combat, on posts and while fielded. Evolve at level 10.';
-    const ready=veteran();if(ready)$('lesson-evolve').textContent='Evolve '+evolutionName(ready)+' #'+ready.id;
-  }else $('xp-card').hidden=true;
-  const pulse=liveCompany(me).filter(u=>u.levelUpSerial&&u.levelUpAt-state.remaining<1.6).sort((a,b)=>b.levelUpSerial-a.levelUpSerial)[0];
-  if(pulse){const token=pulse.id+'-'+pulse.levelUpSerial;if(token!==observedPromotion){observedPromotion=token;$('xp-glow').textContent='✦ '+names[pulse.type][0]+' #'+pulse.id+' · Level '+pulse.levelUpTo;$('xp-glow').hidden=false}}
-  else $('xp-glow').hidden=true;
+  const p=state.players.find(p=>p.id===me),type=rosterFor(p).active;
+  if(!lessonsPerLevel[type]){$('xp-card').hidden=true;return}
+  const r=companyRecord(me,type),lv=companyLevel(r,type),cost=lessonsPerLevel[type],earned=lv===10?cost:Math.floor(r.xp)%cost;
+  $('xp-name').textContent=companyName(type)+' · Lv '+lv+'/10';
+  $('xp-fill').max=cost;$('xp-fill').value=earned;
+  const growth=lv-1+(r.evolved?9:0);
+  $('xp-value').textContent=(r.pending?'Evolving':lv===10?'Max level':earned+'/'+cost+' XP')+' · +'+4*growth+'% damage · +'+growth+'% speed';
+  $('xp-card').title='All soldiers of this type contribute to this company. At level 10, evolve the whole company for free.';
+  if(veteran())$('lesson-evolve').textContent='Evolve '+companyName(type);
+  const recent=r.levelUpAt!==undefined&&r.levelUpAt-state.remaining<1.6&&!r.pending;
+  $('xp-glow').hidden=!recent;
+  if(recent)$('xp-glow').textContent='✦ Company level '+lv;
+
   const boosts=postTypes.filter((p,i)=>staffed(i,myHero().team)).map(p=>p.name);$('post-toggle').textContent='Posts [G]'+(boosts.length?' · '+boosts.length:'');$('post-toggle').title=boosts.join(' · ')||'Assign troops to power team bonuses';
   if(rushView&&state.rushRanks?.[me]?.phase==='form')$('lesson-guide').textContent='Forming ranks · charge begins when the line is ready';
 }
 document.addEventListener('DOMContentLoaded',()=>{
  $('post-toggle').onclick=showPosts;$('post-count').oninput=postPreview;$('post-first').onchange=postPreview;$('post-close').onclick=showPosts;
  $('post-apply').onclick=()=>{const g=liveCompany(me),pt=state.points[Number($('post-first').value)];command({kind:'order',order:'split',ids:g.slice(0,Number($('post-count').value)).map(u=>u.id),x:pt.x,y:pt.y});showPosts()};
- $('xp-next').onclick=()=>{const g=liveCompany(me),i=g.indexOf(inspected());if(g.length){inspectId=g[(i+1)%g.length].id;selected=[inspectId];companyPanel()}};
  setInterval(companyPanel,170)
 });
 const originalEliteActor=CrownWorld3D.prototype.createActor;
@@ -8674,7 +8706,7 @@ draw=function(){
  if(!state?.running||!lessonActive){localScene=null;sceneToken='';$('cine-label').hidden=true;return drawCompany()}
  const shot=state.evolutionShot;
  if(lastCineRound!==state.round){sceneToken='';lastCineRound=state.round}
- if(shot){const token=[shot.serial,shot.unit,shot.at].join('/');if(token!==sceneToken){
+ if(shot){const token=[shot.serial,shot.owner,shot.type,shot.at].join('/');if(token!==sceneToken){
     sceneToken=token;if(!shot.done||shot.at-state.remaining<6)localScene={shot,start:performance.now()-Math.min(1.4,Math.max(0,shot.at-state.remaining))*1000}
  }}
  if(localScene){
@@ -8799,7 +8831,7 @@ body.match #stage .mapwrap{position:absolute!important;inset:0!important;width:1
 <div id="classroom"><div id="lesson-top" hidden><span id="lesson-blue"></span><strong id="lesson-clock">06:00</strong><span id="lesson-red"></span></div>
 <div id="lesson-guide" hidden></div><div id="lesson-reward" role="status" hidden></div><div id="lesson-cross" hidden>＋</div>
 <nav id="lesson-dock" aria-label="Battle actions" hidden><button data-kind="mace">Maces</button><button data-kind="spear">Spears</button><button data-kind="archer">Archers</button><button id="post-toggle">Posts [G]</button><button id="lesson-attack">Attack</button><button id="lesson-hold">Hold</button><button id="lesson-rush">Rush [B]</button><button id="lesson-skill">Charge</button><button id="lesson-view">First person [Tab]</button><button id="lesson-rally">Rally</button><button id="lesson-evolve" hidden>Evolve</button></nav>
-<aside id="xp-card" hidden><strong id="xp-name"></strong><button id="xp-next" aria-label="Inspect next soldier">›</button><progress id="xp-fill"></progress><small id="xp-value"></small><small id="xp-glow" hidden></small></aside>
+<aside id="xp-card" hidden><strong id="xp-name"></strong><progress id="xp-fill"></progress><small id="xp-value"></small><small id="xp-glow" hidden></small></aside>
 <section id="posts-panel" hidden><strong>Assign your company</strong><button id="post-close" aria-label="Close assignments">×</button><label>Soldiers on posts<input id="post-count" type="range" min="0" value="0"></label><b id="post-total"></b><label>First post<select id="post-first"><option value="0">North · Forge</option><option value="1">Center · Stables</option><option value="2">South · Lookout</option></select></label><p id="post-list"></p><small>Troops spread across posts in order. A captured, staffed post buffs your whole team.</small><button id="post-apply">Apply assignments</button></section><div id="cine-label" hidden></div><div id="lesson-start"><section><small>CLASSROOM EDITION · RIVER CROSSING</small><h1 id="lesson-title">Crownfront</h1><p id="lesson-copy">Capture the red watchtower, then defeat the King. Lead from the map or fight beside your company in first person.</p><button class="gold" id="lesson-play">Play battle</button> <a href="archive/2026-11-27/Crownfront.html">Classic</a></section></div></div>
 <style>
 #lesson-start:has(#lesson-play:focus-visible) section{border-color:#ffe5a4}
