@@ -4849,7 +4849,7 @@ function wireWebGLControls(){$('mouselock').onclick=toggleCursorLock;document.ad
 const ONLINE='https://crownfront-tactics-patrick.purplecornbread8.chatgpt.site',API=ONLINE+'/api/';let session=null,syncBusy=false,lastSync=0,afterCommand=0,failures=0;
 async function roomAPI(path,data){const res=await fetch(API+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(12000),credentials:'omit'});let b;try{b=await res.json()}catch{throw Error('Server is updating. Please retry.')}if(!res.ok)throw Error(b.error||'Connection interrupted.');return b}
 function broadcast(){if(session&&performance.now()-lastSync>175){lastSync=performance.now();syncRoom()}}
-async function syncRoom(){if(!session||syncBusy)return;const activeSession=session;syncBusy=true;try{const b=await roomAPI('sync',{...session,...(host?{state,after:afterCommand}:{})});if(session!==activeSession)return;failures=0;if(host){for(const c of b.commands||[]){acceptRelayInput(c.slot,JSON.parse(c.body));afterCommand=Math.max(afterCommand,c.id)}state.players=b.players.map(p=>({...p,...state.players.find(q=>q.id===p.id),connected:p.connected,name:p.name,gold:state.players.find(q=>q.id===p.id)?.gold??150,charge:state.players.find(q=>q.id===p.id)?.charge??40}));if(!state.running&&state.winner===null){const n=state.players.length;$('start').hidden=![2,4].includes(n)||!state.players.every(p=>p.connected);$('status').textContent='Room '+session.room+' · '+n+' player'+(n===1?'':'s')+' connected'}}else if(b.state&&!directPlaying()){const wasRunning=state?.running;if(state&&b.state.running&&(b.state.round||0)!==(state.round||0)){const net={...session},slot=me;resetToLobby();session=net;room=net.room;me=slot;host=false;}receiveGuestFrame(b.state);state=b.state;setBattlefield(state.preset||'river');if(state.running&&!wasRunning&&!document.body.classList.contains('match'))enterMatch()}if(b.players&&!host&&state)state.players=state.players.map(p=>({...p,name:b.players.find(q=>q.id===p.id)?.name||p.name}));if(!host&&state?.running&&b.hostAge>15000)state.event='Host reconnecting…';}catch(err){if(session!==activeSession)return;failures++;$('status').textContent=err.message;if(state&&failures>2)state.event='Connection interrupted · retrying…'}finally{syncBusy=false}}
+async function syncRoom(){if(!session||syncBusy)return;const activeSession=session;syncBusy=true;try{const b=await roomAPI('sync',{...session,...(host?{state,after:afterCommand}:{})});if(session!==activeSession)return;failures=0;if(host){consumeInputs(b.commands);state.players=b.players.map(p=>({...p,...state.players.find(q=>q.id===p.id),connected:p.connected,name:p.name,gold:state.players.find(q=>q.id===p.id)?.gold??150,charge:state.players.find(q=>q.id===p.id)?.charge??40}));if(!state.running&&state.winner===null){const n=state.players.length;$('start').hidden=![2,4].includes(n)||!state.players.every(p=>p.connected);$('status').textContent='Room '+session.room+' · '+n+' player'+(n===1?'':'s')+' connected'}}else if(b.state&&!directPlaying()){const wasRunning=state?.running;if(state&&b.state.running&&(b.state.round||0)!==(state.round||0)){const net={...session},slot=me;resetToLobby();session=net;room=net.room;me=slot;host=false;}receiveGuestFrame(b.state);state=b.state;restorePendingOrders();setBattlefield(state.preset||'river');if(state.running&&!wasRunning&&!document.body.classList.contains('match'))enterMatch()}if(b.players&&!host&&state)state.players=state.players.map(p=>({...p,name:b.players.find(q=>q.id===p.id)?.name||p.name}));if(!host&&state?.running&&b.hostAge>15000)state.event='Host reconnecting…';}catch(err){if(session!==activeSession)return;failures++;$('status').textContent=err.message;if(state&&failures>2)state.event='Connection interrupted · retrying…'}finally{syncBusy=false}}
 async function connect(asHost,watch=false){if(pending)return;pending=true;$('status').textContent=asHost?'Creating room…':'Joining room…';try{let code=$('code').value.trim().toUpperCase();const b=await roomAPI(asHost?'create':'join',{name:playerName(),room:code,watch});session={room:b.room,token:b.token};room=b.room;me=b.id;host=asHost;practice=false;local=false;state=host?fresh():null;locked();$('username').disabled=true;$('friendname').disabled=true;$('code').value=b.room;$('status').textContent='Room '+room+' · Share this code with a friend.';if(host){state.players[0].name=playerName();state.event='Waiting for players…'}await syncRoom();}catch(err){$('status').textContent=err.message;pending=false}}
 // HTTP room relay replaces browser-to-browser negotiation and works from downloaded HTML too.
 command=function(a){dispatchRoomInput(a)};
@@ -8758,7 +8758,7 @@ draw=function(){
  if(host||directPlaying()||!session||!state?.running||!guestTrack.size)return battleDraw();
  const now=performance.now(),age=Math.max(0,(now-guestAt)/1000),restore=[];
  for(const u of [...state.units,...state.heroes]){
-   const p=guestTrack.get(u.id);if(!p||u.hp<=0||u.hero&&u.owner===me&&localPose)continue;
+   const p=guestTrack.get(u.id);if(!p||u.hp<=0||companyPrediction.has(u.id)||u.hero&&(u.owner===me&&localPose||remoteFrames.length>0))continue;
    const dt=Math.min(.08,Math.max(0,(now-p.at)/1000));p.at=now;
    const movement=u.hero&&u.owner===me?guestDisplacement(u,dt):null;
    const blend=1-Math.exp(-(movement?5:12)*dt),lead=Math.min(age,.22);
@@ -9055,6 +9055,16 @@ function enqueue(slot,a,seq,viewTick){
  if(['x','y','yaw','pitch','charge'].some(k=>a[k]!==undefined&&!Number.isFinite(a[k])))return;
  accepted.set(slot,seq);waitingOrders.push({slot,a,seq,t:worldTick+1,viewTick:cfClamp(Number(viewTick)||worldTick,worldTick-12,worldTick)})
 }
+let pullingInputs=false;
+function consumeInputs(commands){
+ for(const c of commands||[]){if(c.id<=afterCommand)continue;acceptRelayInput(c.slot,JSON.parse(c.body));afterCommand=c.id}
+}
+async function pullInputs(){
+ if(pullingInputs||!host||!session||!state?.running||!state.players.some(p=>p.id!==me&&!roomLink(p.id)))return;
+ pullingInputs=true;const active=session;
+ try{const data=await roomAPI('inputs',{...session,after:afterCommand});if(session===active)consumeInputs(data.commands)}catch{}finally{pullingInputs=false}
+}
+setInterval(pullInputs,55);
 function acceptRelayInput(slot,a){if(a.netSeq){enqueue(slot,a,a.netSeq,a.netTick);return}action(slot,a)}
 function runOrder(o,rewind){
  const old=[];
@@ -9088,7 +9098,7 @@ let flushingRelay=false;
 async function flushRelay(){
  if(flushingRelay)return;flushingRelay=true;
  try{while(relayQueue.length){const item=relayQueue[0];if(item.session===session){
- try{await roomAPI('command',{...session,a:item.a})}catch(e){if(item.session===session&&state)state.event=e.message}
+ try{await roomAPI('input',{...session,a:item.a})}catch(e){if(item.session===session&&state)state.event=e.message}
  }relayQueue.shift()}}finally{flushingRelay=false}
 }
 function relayInput(a){
@@ -9119,7 +9129,7 @@ function receivePacket(peer,slot,b){
  if([20,22,28,30].includes(type)){if(type>=28)baselineParts=[];baselineParts.push(b.slice(1));if(type===22||type===30){
  const size=baselineParts.reduce((n,a)=>n+a.length,0),buf=new Uint8Array(size);let i=0;for(const a of baselineParts){buf.set(a,i);i+=a.length}baselineParts=[];
  const m=JSON.parse(netDecoder.decode(buf));const entering=!state?.running;
- state=m.state;worldTick=m.worldTick;uid=m.uid;acknowledgments=m.acknowledgments;latestFrame=performance.now();guestTrack.clear();
+ unconfirmedOrders=[];companyPrediction.clear();state=m.state;worldTick=m.worldTick;uid=m.uid;acknowledgments=m.acknowledgments;latestFrame=performance.now();guestTrack.clear();
  setBattlefield(state.preset||'river');if(entering&&state.running&&!document.body.classList.contains('match'))enterMatch();roomHud();if(me>=0)reconcilePose(myHero(),acknowledgments[me]||0)
  }return}
  if(!latestFrame)return;
@@ -9129,7 +9139,7 @@ function receivePacket(peer,slot,b){
  for(let i=0;i<v[1];i++){const j=2+i*stride,h=state.heroes.find(u=>u.owner===v[j]);if(!h)continue;
  const values={mounted:!!v[j+2],weapon:['sword','mace','bow'][v[j+3]]||'sword'};poseKeys.forEach((k,n)=>values[k]=v[j+4+n]);Object.assign(h,values);poses.set(h.owner,values);
  if(h.owner===me)reconcilePose(h,v[j+1])}
- remoteFrames.push({t:v[0],poses});if(remoteFrames.length>12)remoteFrames.shift();return}
+ remoteFrames.push({t:v[0],poses,at:performance.now()});if(remoteFrames.length>12)remoteFrames.shift();return}
  if(type===4){const v=new Int32Array(b.buffer,4),units=new Map(state.units.map(u=>[u.id,u]));if(units.size!==(v.length-1)/4)packet(peer,Uint8Array.of(9));for(let i=1;i<v.length;i+=4){const u=units.get(v[i]);if(u){u.x=v[i+1]/8;u.y=v[i+2]/8;u.hp=v[i+3]/16}}return}
  if(type===5){Object.assign(state,read());roomHud()}
 }
@@ -9156,23 +9166,54 @@ function reconcilePose(h,ack){
  localPose={...h,input:{...h.input}};lastPrediction=pendingInputs[0]?.at??now;
  for(const p of pendingInputs){advancePose(p.at);predictAction(localPose,p.a)}advancePose(now)
 }
+// On the relay, display the local company's new destination while its host echo is in flight.
+let unconfirmedOrders=[],companyPrediction=new Map(),lastCompanyFrame=0;
+function predictCompany(a,seq){
+ if(!['move','order'].includes(a.kind))return;
+ const order=structuredClone(a);unconfirmedOrders.push({seq,order,at:performance.now()});
+ action(me,order);
+ for(const u of liveCompany(me))if(!companyPrediction.has(u.id))companyPrediction.set(u.id,{x:u.x,y:u.y})
+}
+function restorePendingOrders(){
+ if(host||!session||!state?.running||directPlaying())return;
+ const ack=state.netAck?.[me]||0;
+ unconfirmedOrders=unconfirmedOrders.filter(o=>o.seq>ack&&performance.now()-o.at<3000);
+ for(const o of unconfirmedOrders)action(me,structuredClone(o.order));
+ if(!unconfirmedOrders.length){for(const [id,p] of companyPrediction){const tr=guestTrack.get(id);if(tr){tr.x=p.x;tr.y=p.y}}companyPrediction.clear()}
+}
+function drawWithCompanyIntent(render){
+ if(directPlaying()||!companyPrediction.size)return render();
+ const now=performance.now(),dt=Math.min(.05,(now-lastCompanyFrame)/1000),original=state.units;lastCompanyFrame=now;
+ state.units=original.map(u=>{const p=companyPrediction.get(u.id);if(!p||u.hp<=0)return u;
+ const actor={...u,x:p.x,y:p.y};if(actor.order!=='hold'&&!inPost(actor)&&!(actor.stun>0)){
+ if(actor.order==='follow'&&myHero()){actor.tx=myHero().x;actor.ty=myHero().y}move(actor,dt)}
+ p.x=actor.x;p.y=actor.y;return actor});
+ try{return render()}finally{state.units=original}
+}
 const oldReceive=receiveGuestFrame;
-receiveGuestFrame=function(s){oldReceive(s);if(me>=0&&s.running)reconcilePose(s.heroes.find(h=>h.owner===me),s.netAck?.[me]||0)};
+receiveGuestFrame=function(s){
+ oldReceive(s);
+ if(!s.running||s.netTick<(remoteFrames.at(-1)?.t||0))remoteFrames=[];
+ if(s.running&&Number.isFinite(s.netTick)&&s.netTick!==remoteFrames.at(-1)?.t){
+   const poses=new Map(s.heroes.map(h=>[h.owner,{x:h.x,y:h.y,yaw:h.yaw||0,jumpZ:h.jumpZ||0}]));
+   remoteFrames.push({t:s.netTick,at:performance.now(),poses});if(remoteFrames.length>12)remoteFrames.shift()
+ }
+ if(me>=0&&s.running)reconcilePose(s.heroes.find(h=>h.owner===me),s.netAck?.[me]||0)};
 const previousDraw=draw;
 draw=function(){
  if(host||!session||!state?.running)return previousDraw();
- const direct=directPlaying(),heroes=state.heroes;
- const target=worldTick+(performance.now()-latestFrame)/1000/stepSeconds-remoteBuffer/1000/stepSeconds;
+ const heroes=state.heroes;
+ const newest=remoteFrames.at(-1);const target=(newest?.t||0)+(performance.now()-(newest?.at||performance.now())-remoteBuffer)/1000/stepSeconds;
  const right=remoteFrames.find(f=>f.t>=target)||remoteFrames.at(-1),left=remoteFrames.filter(f=>f.t<=target).at(-1)||right;
  if(localPose)advancePose(performance.now());
  state.heroes=heroes.map(h=>{
  if(h.owner===me&&localPose)return {...h,...localPose};
- if(!direct||!left||!right)return h;
+ if(!left||!right)return h;
  const a=left.poses.get(h.owner),b=right.poses.get(h.owner);if(!a||!b)return h;
  const f=cfClamp((target-left.t)/(right.t-left.t||1),0,1),dy=b.yaw-a.yaw;
  return {...h,x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,yaw:a.yaw+Math.atan2(Math.sin(dy),Math.cos(dy))*f,jumpZ:a.jumpZ+(b.jumpZ-a.jumpZ)*f}
  });
- try{return previousDraw()}finally{state.heroes=heroes}
+ try{return drawWithCompanyIntent(previousDraw)}finally{state.heroes=heroes}
 };
 function attackFeedback(text){
  const el=$('attack-confirm');if(!el)return;el.textContent=text;el.hidden=false;
@@ -9198,6 +9239,7 @@ function dispatchRoomInput(a){
  lastMotion=signature;moveSentAt=now;guestInput={...a,at:now}}
  const seq=++inputSeq,t=host?worldTick:direct?worldTick-5:state.netTick||0;
  if(host){enqueue(me,a,seq,t);return}
+ if(!direct)predictCompany(a,seq);
  if(a.kind.startsWith('hero')){if(!localPose)reconcilePose(myHero(),0);advancePose(now);pendingInputs.push({seq,a,at:now});predictAction(localPose,a)}
  if(direct&&!relayQueue.length&&packet(peer,packOrders(1,t,[{a,seq,slot:me,t:t+1,viewTick:Math.max(0,t)}])))return;
  relayInput({...a,netSeq:seq,netTick:t})
