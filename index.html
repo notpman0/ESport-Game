@@ -8303,6 +8303,16 @@ function beginLesson(){
   $('lesson-start').hidden=true;for(const id of ['lesson-top','lesson-guide','lesson-dock'])$(id).hidden=false;
   $('lesson-reward').hidden=true;advanceCompany(1);refreshLesson()
 }
+const unmountedDodge=dodgeAction;
+dodgeAction=function(p,a){if(!state?.heroes.find(h=>h.owner===p.id)?.mounted)unmountedDodge(p,a)};
+function dashCommander(){
+ const h=myHero();if(!h||h.hp<=0)return;
+ if(h.mounted){attackFeedback('Dismount to dash');return}
+ if(h.stamina<30||h.dodgeCooldown>0){attackFeedback(h.stamina<30?'Dash · low stamina':'Dash recovering');return}
+ const forward=Number(held.has('w'))-Number(held.has('s')),right=Number(held.has('d'))-Number(held.has('a'));
+ const f=forward||right?forward:1;
+ command({kind:'heroDodge',x:Math.cos(look)*f-Math.sin(look)*right,y:Math.sin(look)*f+Math.cos(look)*right});attackFeedback('Dash')
+}
 function toggleEyes(){if(rushView)closeRushView();if(!firstPerson){zoomWanted=zoomDistance=0;pitch=-.08}switchView()}
 function triggerRush(){if(rushView?.phase==='aim'){confirmRushView();return}if(rushView){closeRushView();return}startRushView(liveCompany(me))}
 function attackLesson(){if(rosterFor(state.players[me]).active==='archer')aimArchers();else if(onlineRound()){const t=goalFor(myHero().team);command({kind:'order',order:'attack',ids:liveCompany(me).map(u=>u.id),x:t.x,y:t.y})}else advanceCompany(me)}
@@ -8318,8 +8328,8 @@ function refreshLesson(){
   if(me<0){$('lesson-guide').textContent='Spectating · River Crossing';return}const player=state.players.find(p=>p.id===me);if(!player||!state.heroes.length)return;const book=rosterFor(player);if(onlineRound()){lessonRally=state.lessonPeople?.[me]?.rally||0;lessonSkill=tempoWait(me)}for(const b of document.querySelectorAll('[data-kind]')){const type=b.dataset.kind,stock=book.stocks[type];b.textContent=({mace:'Laestry-baby',spear:'Shieldmen',archer:'Archers'})[type]+' '+(type===book.active?liveCompany(me).length:stock.fresh+stock.veterans.length+state.units.filter(u=>u.returning&&u.hp>0&&u.owner===me&&u.type===type).length);b.setAttribute('aria-pressed',type===book.active)}
   $('lesson-skill').hidden=book.active==='mace';$('lesson-skill').textContent=book.active==='archer'?'Aim volley':'Brace';$('lesson-skill').disabled=lessonSkill>0&&book.active==='spear';
   $('lesson-view').textContent=firstPerson?'Map [Tab]':'First person [Tab]';$('lesson-rush').textContent=rushView?(rushView.phase==='aim'?'Confirm rush [B]':'Leave rush [B]'):'Rush [B]';
-  $('lesson-cross').hidden=!firstPerson||!!rushView;$('lesson-evolve').hidden=!veteran();if(veteran())$('lesson-evolve').textContent='Evolve '+companyName(veteran().type);$('lesson-rally').disabled=lessonRally>0||myHero().hp<=0;$('lesson-rally').textContent=lessonRally?'Rally '+Math.ceil(lessonRally)+'s':'Rally';
-  $('lesson-guide').textContent=rushView?(rushView.phase==='aim'?'Aim the route · click or press B to charge':'Following your company'):volleyAim?'Click the battlefield to place your volley':firstPerson?'WASD move · right-drag to look · click to swing':shield(1-player.team)?'Take the enemy watchtower · B for troop view':'Shield broken · attack the enemy King';
+  $('lesson-cross').hidden=!firstPerson||!!rushView;$('lesson-evolve').hidden=!veteran();if(veteran())$('lesson-evolve').textContent='Evolve · '+evolutionName(veteran());$('lesson-rally').disabled=lessonRally>0||myHero().hp<=0;$('lesson-rally').textContent=lessonRally?'Rally '+Math.ceil(lessonRally)+'s':'Rally';
+  $('lesson-guide').textContent=rushView?(rushView.phase==='aim'?'Aim the route · click or press B to charge':'Following your company'):volleyAim?'Click the battlefield to place your volley':firstPerson?'WASD move · right-drag to look · click to swing · Q dash':shield(1-player.team)?'Take the enemy watchtower · B for troop view':'Shield broken · attack the enemy King';
   if(performance.now()>rewardUntil){if(rewardBatch){notifyWin('✦ '+rewardBatch+' company takedown'+(rewardBatch===1?'':'s'));rewardBatch=0}else $('lesson-reward').hidden=true}
 }
 const lessonTick=tick;
@@ -8328,7 +8338,7 @@ const finishLesson=end;
 end=function(w){finishLesson(w);if(!lessonActive||onlineRound())return;releaseMouse(true);$('lesson-start').classList.toggle('victory',w===0);$('lesson-title').textContent=w===0?'♛ Victory':w===1?'Defeat':'Draw';$('lesson-copy').textContent='Your company earned '+lessonWins+' takedown'+(lessonWins===1?'':'s')+'. Blue King '+Math.ceil(Math.max(0,state.kings[0].hp)/28)+'% · Red King '+Math.ceil(Math.max(0,state.kings[1].hp)/28)+'%.';$('lesson-start').hidden=false;$('lesson-play').textContent='Play again';$('lesson-dock').hidden=true;if(w===0)notifyWin('♛ River Crossing won')};
 window.addEventListener('keydown',e=>{
  if(!lessonActive||me<0||!state?.running||e.metaKey||e.ctrlKey)return;
- if(firstPerson&&['KeyG','KeyF','KeyR'].includes(e.code)){if(!e.repeat){if(e.code==='KeyR')requestDodge();else command({kind:e.code==='KeyG'?'heroMount':'heroGuard'})}e.preventDefault();e.stopImmediatePropagation();return}
+ if(firstPerson&&['KeyG','KeyF','KeyQ'].includes(e.code)){if(!e.repeat){if(e.code==='KeyQ')dashCommander();else command({kind:e.code==='KeyG'?'heroMount':'heroGuard'})}e.preventDefault();e.stopImmediatePropagation();return}
  if(e.code==='KeyU'){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)showPosts();return}if(panelOpen&&e.code==='Escape'){showPosts();e.preventDefault();e.stopImmediatePropagation();return}if(panelOpen)return;
  if(['Tab','KeyB','KeyV'].includes(e.code)){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)({Tab:toggleEyes,KeyB:triggerRush,KeyV:attackLesson})[e.code]();return}
  if(!['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','KeyE','ControlLeft','ControlRight','BracketLeft','BracketRight','Escape'].includes(e.code))e.stopImmediatePropagation();
@@ -8654,7 +8664,7 @@ function postPreview(){
 }
 function companyPanel(){
   const active=lessonActive&&state?.running&&me>=0&&myHero();
-  $('xp-card').hidden=!active;if(!active){panelOpen=false;$('posts-panel').hidden=true;return}
+  $('xp-card').hidden=!active;if(!active){$('lesson-evolve').hidden=true;panelOpen=false;$('posts-panel').hidden=true;return}
   const p=state.players.find(p=>p.id===me),type=rosterFor(p).active;
   if(!lessonsPerLevel[type]){$('xp-card').hidden=true;return}
   const r=companyRecord(me,type),lv=companyLevel(r,type),cost=lessonsPerLevel[type],earned=lv===10?cost:Math.floor(r.xp)%cost;
@@ -8663,7 +8673,7 @@ function companyPanel(){
   const growth=lv-1+(r.evolved?9:0);
   $('xp-value').textContent=(r.pending?'Evolving':lv===10?'Max level':earned+'/'+cost+' XP')+' · +'+4*growth+'% damage · +'+growth+'% speed';
   $('xp-card').title='All soldiers of this type contribute to this company. At level 10, evolve the whole company for free.';
-  if(veteran())$('lesson-evolve').textContent='Evolve '+companyName(type);
+  if(veteran())$('lesson-evolve').textContent='Evolve · '+evolutionName({type});
   const recent=r.levelUpAt!==undefined&&r.levelUpAt-state.remaining<1.6&&!r.pending;
   $('xp-glow').hidden=!recent;
   if(recent)$('xp-glow').textContent='✦ Company level '+lv;
@@ -8697,6 +8707,15 @@ soldier=function(u){paintedSoldier(u);if(u.hp>0&&u.type==='spear'&&u.level!==3){
  if(u.type==='mace'){const g=ctx.createLinearGradient(u.x-15,0,u.x+15,0);['#cf80ff','#7ae2e1','#ffe68a','#ff8c77'].forEach((c,i)=>g.addColorStop(i/3,c));ctx.fillStyle=g;ctx.fillRect(u.x-14,u.y-10,28,5)}
 };
 let localScene=null,sceneToken='',lastCineRound=null;
+function divineLight(p,t){
+ if(!p||t>.52)return;
+ const fall=Math.min(1,t/.21),bottom=-30+(p.y+30)*fall;
+ const width=Math.max(12,W*.023),glow=ctx.createLinearGradient(p.x-width,0,p.x+width,0);
+ glow.addColorStop(0,'#ffd57d00');glow.addColorStop(.38,'#ffe5a0aa');glow.addColorStop(.5,'#ffffee');glow.addColorStop(.62,'#ffe5a0aa');glow.addColorStop(1,'#ffd57d00');
+ ctx.save();ctx.globalAlpha=Math.max(0,Math.min(1,(.52-t)/.16));ctx.fillStyle=glow;ctx.fillRect(p.x-width,-30,2*width,bottom+30);
+ if(fall===1){ctx.beginPath();ctx.ellipse(p.x,p.y,width*1.4,width*.32,0,0,Math.PI*2);ctx.fill()}
+ ctx.restore()
+}
 function evolutionFrame(world,shot,t){
  const box=C.getBoundingClientRect(),w=box.width,h=box.height;if(!w||!h)return;
  const T=world.T,S=CF_CONFIG.worldScale,low=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -8708,7 +8727,9 @@ function evolutionFrame(world,shot,t){
  prepareCanvas();world.canvas.style.display='block';world.syncWorld();for(const root of world.actors.values())root.visible=true;
  const layout='evo:'+w+':'+h;if(world.layout!==layout){world.renderer.setPixelRatio(Math.min(1.5,devicePixelRatio||1));world.renderer.setSize(w,h,false);world.layout=layout}world.renderer.setScissorTest(false);world.renderer.setViewport(0,0,w,h);world.renderer.render(world.scene,cam);
  ctx.clearRect(0,0,W,H);ctx.save();
- for(const u of state.units.filter(u=>u.owner===shot.owner&&u.hp>0&&dist(u,shot)<260)){
+ divineLight(world.project(shot.x,shot.y,8,cam),t);
+ ctx.globalAlpha=cfClamp((t-.32)/.18,0,1);
+ for(const u of state.units.filter(u=>u.owner===shot.owner&&u.hp>0&&u.type===shot.type&&dist(u,shot)<260)){
    const p=world.project(u.x,u.y,8,cam),head=world.project(u.x,u.y,100,cam);if(!p||!head)continue;
    const r=cfClamp(Math.abs(head.y-p.y)*.48,8,80);
    for(let i=0;i<3;i++){ctx.beginPath();ctx.ellipse(p.x,p.y-i*r*.34,r*(1+i*.1),r*.33,0,0,Math.PI*2);ctx.strokeStyle='hsla('+((t*160+i*90)%360)+' 92% 73% / .8)';ctx.lineWidth=3;ctx.stroke()}
@@ -8725,7 +8746,9 @@ draw=function(){
  }}
  if(localScene){
    const t=(performance.now()-localScene.start)/(cineDuration*1000),s=localScene.shot;
-   if(t<1.17||(!shot?.done&&t<1.7)){const world=ensureWorld3D();$('cine-label').hidden=false;$('cine-label').textContent=evolutionName(s)+(shot?.done?' · Evolved':' · Awakening');if(world){evolutionFrame(world,s,Math.min(1,t));return}}
+   if(t<1.17||(!shot?.done&&t<1.7)){const world=ensureWorld3D();$('cine-label').hidden=false;$('cine-label').textContent=evolutionName(s)+(shot?.done?' · Evolved':' · Awakening');if(world){evolutionFrame(world,s,Math.min(1,t));return}
+     drawCompany();const p={x:(s.x-view.x)*view.zoom+W/2,y:(s.y-view.y)*view.zoom+H/2};
+     divineLight(p,t);if(t>.32){ctx.save();ctx.globalAlpha=cfClamp((t-.32)/.18,0,1);circle(p.x,p.y,70*view.zoom,'#d7a4ff40','#ffdfa6');ctx.restore()}return}
    localScene=null;tpCameraReset=true;$('cine-label').hidden=true;notifyWin('✦ '+evolutionName(s)+' awakened')
  }
  const r=state.rushRanks?.[me];if(rushView?.phase==='follow'&&r)rushView.until=performance.now()+350;
@@ -8801,8 +8824,19 @@ const relics=[
 const commanderGifts=['Second Wind','Quickstep','Aegis'];
 let guiding=false;
 function newRelics(){
- const north=Math.random()<.5,kind=Math.floor(Math.random()*3),x=850+Math.floor(Math.random()*180),y=(north?300:1000)+Math.floor(Math.random()*100);
- state.relicSites=[x,W-x].map(x=>({x,y,kind,age:0,claim:-1,taken:false}));
+ // Both banks connect through the outer bridges. Keep the pickup area entirely on dry land.
+ const kind=Math.floor(Math.random()*relics.length);
+ state.relicSites=[0,1].map(bank=>{
+   const candidates=[];
+   for(let x=140;x<=1040;x+=100)for(let y=120;y<=H-120;y+=100){
+     const point={x:bank?W-x:x,y};
+     if(state.kings.some(k=>dist(k,point)<245)||state.points.some(p=>dist(p,point)<120))continue;
+     if(forests.some(f=>dist(f,point)<f.r+28))continue;
+     candidates.push(point)
+   }
+   const point=candidates[Math.floor(Math.random()*candidates.length)];
+   return {...point,kind,taken:false,claim:-1}
+ });
  state.relicWaveAt=state.remaining;
 }
 function expeditionStart(){
@@ -8828,14 +8862,19 @@ function expeditionStep(dt){
    }
  }
  if(state.relicWaveAt-state.remaining>=45)newRelics();
+ if(!host)return;
+ const actors=[...state.heroes,...state.units];
  for(const site of state.relicSites){
    if(site.taken)continue;
-   const nearby=state.units.filter(u=>!u.patrol&&!u.returning&&u.hp>0&&dist(u,site)<78);
-   if(!nearby.length||nearby.some(u=>u.team!==nearby[0].team)){site.age=0;site.claim=-1;continue}
-   const claimant=nearby.find(u=>u.owner===site.claim)||nearby.reduce((a,b)=>dist(a,site)<dist(b,site)?a:b);
-   if(site.claim!==claimant.owner){site.claim=claimant.owner;site.age=0}
-   site.age+=dt;if(site.age<2)continue;
-   site.taken=true;state.companyRelics[site.claim]={kind:site.kind,until:state.remaining-16}
+   let winner=null,nearest=64;
+   for(const actor of actors){
+     if(actor.hp<=0)continue;
+     const distance=dist(actor,site);
+     if(distance<nearest){winner=actor;nearest=distance}
+   }
+   if(!winner)continue;
+   site.taken=true;site.claim=winner.owner;
+   state.companyRelics[winner.owner]={kind:site.kind,until:state.remaining-16}
  }
 }
 const fieldStep=tick;
@@ -8843,7 +8882,7 @@ tick=function(dt){if(lessonActive&&state?.running&&(host||directPlaying()))exped
 const fieldStats=stats;
 stats=function(u){
  const s=fieldStats(u);if(!state?.expedition||u.hero)return s;
- if(u.patrol){s.dmg*=.70;return s}
+ if(u.patrol)s.dmg*=.70;
  const buff=state.companyRelics[u.owner];if(buff&&buff.until<state.remaining){const r=relics[buff.kind];s[r.stat]*=r.factor}
  const g=state.gifts[u.owner];if(g?.choice===1&&g.until<state.remaining)s.speed*=1.2;
  return s
@@ -8876,7 +8915,7 @@ refreshLesson=function(){
  const g=state.gifts?.[me],choice=g?.choice??Number($('gift-choice').value),cd=g?Math.max(0,Math.ceil(state.remaining-g.ready)):0;
  $('lesson-rally').textContent=commanderGifts[choice]+(cd?' '+cd+'s':'');$('lesson-rally').disabled=cd>0||!myHero()?.hp;
  const detail=$('relic-detail'),buff=state.companyRelics?.[me];detail.hidden=false;
- detail.textContent=guiding?'Click a destination for your frontline':buff&&buff.until<state.remaining?relics[buff.kind].name+' · '+relics[buff.kind].tip+' · '+Math.ceil(state.remaining-buff.until)+'s':'◆ Relics · occupy for 2s';
+ detail.textContent=guiding?'Click a destination for your frontline':buff&&buff.until<state.remaining?relics[buff.kind].name+' · '+relics[buff.kind].tip+' · '+Math.ceil(state.remaining-buff.until)+'s':'◆ Walk or guide troops onto a relic';
 };
 function beginGuide(){
  if(!state?.running||me<0)return;if(rushView)closeRushView();if(firstPerson)switchView();volleyAim=null;pendingOrder=null;guiding=!guiding
@@ -8904,7 +8943,8 @@ draw=function(){
  const project=(x,y,height)=>cam?crownGL.project(x,y,height,cam):{x:(x-view.x)*view.zoom+W/2,y:(y-view.y)*view.zoom+H/2};
  ctx.save();
  for(const site of state.relicSites||[]){if(site.taken)continue;const p=project(site.x,site.y,65);if(!p)continue;
-  const r=relics[site.kind];label('◆ '+r.name+(site.age?' '+Math.floor(site.age*50)+'%':''),p.x,p.y,23,r.color)
+  const r=relics[site.kind];if(!cam)circle(p.x,p.y,64*view.zoom,r.color+'24',r.color);
+  label('◆ '+r.name,p.x,p.y,23,r.color)
  }
  for(let team=0;team<2;team++){
    const group=state.units.filter(u=>u.patrol&&u.team===team&&u.hp>0);if(!group.length)continue;
@@ -9089,7 +9129,7 @@ function sendCorrections(peers){
  const list=state.units,v=new Int32Array(1+4*list.length);v[0]=worldTick;
  list.forEach((u,i)=>v.set([u.id,Math.round(u.x*8),Math.round(u.y*8),Math.round(u.hp*16)],1+i*4));
  const b=new Uint8Array(4+v.byteLength);b[0]=4;b.set(new Uint8Array(v.buffer),4);
- const status=jsonPacket(5,{remaining:state.remaining,players:state.players,kings:state.kings,points:state.points,winner:state.winner,running:state.running,gifts:state.gifts,companyProgress:state.companyProgress,companyRelics:state.companyRelics});
+ const status=jsonPacket(5,{remaining:state.remaining,players:state.players,kings:state.kings,points:state.points,winner:state.winner,running:state.running,gifts:state.gifts,companyProgress:state.companyProgress,relicWaveAt:state.relicWaveAt,relicSites:state.relicSites,companyRelics:state.companyRelics});
  for(const p of peers){packet(p,b);packet(p,status)}
 }
 let streamOrders=[];
@@ -9280,10 +9320,15 @@ body.match #stage .mapwrap{position:absolute!important;inset:0!important;width:1
 .click-wave{position:absolute;pointer-events:none;border-radius:50%;background:#ffe5a3aa;width:15px;height:15px;animation:lesson-wave .4s ease-out forwards}
 @keyframes lesson-wave{to{transform:scale(10);opacity:0}}@media(prefers-reduced-motion:reduce){.click-wave{display:none}#classroom button:active{transform:none}}
 @media(max-width:750px){#lesson-dock{gap:3px;padding:4px}#lesson-dock button{font-size:12px;padding:6px}#hud-radar{bottom:84px!important}}
+#classroom #lesson-evolve{border:1px solid #fff0a5;color:#361747;background:linear-gradient(112deg,#ffdd83,#fff6cb 42%,#ffb7e3 77%,#c5c2ff);font-weight:850;box-shadow:0 0 15px #ffcc6270;animation:ascension-glow 1.8s ease-in-out infinite alternate}
+#lesson-evolve::before{content:'✦';margin-right:5px}
+@keyframes ascension-glow{to{box-shadow:0 0 20px #ffd66bb3;filter:brightness(1.1)}}
+@media(max-width:600px){#lesson-top:has(#lesson-evolve:not([hidden])){flex-wrap:wrap;max-width:96vw}}
+@media(prefers-reduced-motion:reduce){#classroom #lesson-evolve{animation:none}}
 </style>
-<div id="classroom"><div id="lesson-top" hidden><span id="lesson-blue"></span><strong id="lesson-clock">06:00</strong><span id="lesson-red"></span></div>
+<div id="classroom"><div id="lesson-top" hidden><span id="lesson-blue"></span><strong id="lesson-clock">06:00</strong><span id="lesson-red"></span><button id="lesson-evolve" hidden>Evolve</button></div>
 <small id="relic-detail" hidden></small><div id="lesson-guide" hidden></div><div id="lesson-reward" role="status" hidden></div><div id="lesson-cross" hidden>＋</div>
-<output id="attack-confirm" role="status" aria-live="polite" hidden></output><style>#attack-confirm{position:absolute;left:50%;bottom:22%;translate:-50% 0;color:#fff3c5;background:#101c2bed;padding:5px 12px;border-radius:6px;pointer-events:none;font:bold 14px system-ui;z-index:8}</style><nav id="lesson-dock" aria-label="Battle actions" hidden><button data-kind="mace">Laestry-baby</button><button data-kind="spear">Shieldmen</button><button data-kind="archer">Archers</button><button id="post-toggle">Posts [U]</button><button id="guide-order">Guide</button><button id="lesson-attack">Attack [V]</button><button id="lesson-hold">Hold</button><button id="lesson-rush">Rush [B]</button><button id="lesson-skill">Charge</button><button id="lesson-view">First person [Tab]</button><button id="lesson-rally">Rally</button><button id="lesson-evolve" hidden>Evolve</button></nav>
+<output id="attack-confirm" role="status" aria-live="polite" hidden></output><style>#attack-confirm{position:absolute;left:50%;bottom:22%;translate:-50% 0;color:#fff3c5;background:#101c2bed;padding:5px 12px;border-radius:6px;pointer-events:none;font:bold 14px system-ui;z-index:8}</style><nav id="lesson-dock" aria-label="Battle actions" hidden><button data-kind="mace">Laestry-baby</button><button data-kind="spear">Shieldmen</button><button data-kind="archer">Archers</button><button id="post-toggle">Posts [U]</button><button id="guide-order">Guide</button><button id="lesson-attack">Attack [V]</button><button id="lesson-hold">Hold</button><button id="lesson-rush">Rush [B]</button><button id="lesson-skill">Charge</button><button id="lesson-view">First person [Tab]</button><button id="lesson-rally">Rally</button></nav>
 <aside id="xp-card" hidden><strong id="xp-name"></strong><progress id="xp-fill"></progress><small id="xp-value"></small><small id="xp-glow" hidden></small></aside>
 <section id="posts-panel" hidden><strong>Assign your company</strong><button id="post-close" aria-label="Close assignments">×</button><label>Soldiers on posts<input id="post-count" type="range" min="0" value="0"></label><b id="post-total"></b><label>First post<select id="post-first"><option value="0">North · Forge</option><option value="1">Center · Stables</option><option value="2">South · Lookout</option></select></label><p id="post-list"></p><small>Troops spread across posts in order. A captured, staffed post buffs your whole team.</small><button id="post-apply">Apply assignments</button></section><div id="cine-label" hidden></div><div id="lesson-start"><section><small>CLASSROOM EDITION · RIVER CROSSING</small><h1 id="lesson-title">Crownfront</h1><p id="lesson-copy">Guide your company over either bridge. Claim relics, take the enemy watchtower, then defeat the King.</p><label id="gift-select">Commander power <select id="gift-choice"><option value="0">Second Wind</option><option value="1">Quickstep</option><option value="2">Aegis</option></select><small id="gift-tip">Heal yourself and nearby troops for 18% HP.</small></label><button class="gold" id="lesson-play">Play battle</button> <a href="archive/2026-11-27/Crownfront.html">Classic</a></section></div></div>
 <style>
