@@ -5144,7 +5144,7 @@ recruit=function(p,type,free=false){xpRecruit(p,type,free);for(const u of state.
 const xpHurt=hurt;
 hurt=function(target,amount,attacker){const before=target.hp,hit=xpHurt(target,amount,attacker);
   if(hit&&before>0&&attacker?.team!==target.team){const soldier=state.units.find(u=>u.id===attacker?.id);
-    if(soldier){gainXP(soldier,Math.min(before,Math.max(0,amount))*.25);if(target.hp<=0)gainXP(soldier,target.hero?40:25)}
+    if(soldier&&lessonActive){companyCombatXP(soldier,target,Math.min(before,Math.max(0,amount)))}else if(soldier){gainXP(soldier,Math.min(before,Math.max(0,amount))*.25);if(target.hp<=0)gainXP(soldier,target.hero?40:25)}
   }return hit;
 };
 const xpUpgrade=upgrade;
@@ -5157,7 +5157,7 @@ tick=function(dt){if(!state?.running)return;const seconds=Math.min(.15,Math.max(
   for(const u of state.units){if(u.hp<=0)continue;
     const contest=state.points.some(p=>dist(u,p)<85&&p.owner!==u.team);
     const guard=state.points.some(p=>p.kind==='mine'&&p.owner===u.team&&dist(u,p)<85);
-    if(contest)gainXP(u,seconds*3);else if(guard)gainXP(u,seconds*.5);
+    if(!lessonActive){if(contest)gainXP(u,seconds*3);else if(guard)gainXP(u,seconds*.5);}
   }xpTick(dt);
 };
 
@@ -8553,6 +8553,18 @@ gainXP=function(u,amount){
   r.xp=Math.min(9*lessonsPerLevel[u.type],r.xp+amount);
   if(companyLevel(r,u.type)>before){r.levelUpAt=state.remaining;r.revision++}
 };
+function companyCombatXP(soldier,target,damage){
+ if(soldier.patrol)return;
+ gainXP(soldier,damage*.08);
+ if(target.hp>0)return;
+ const record=companyRecord(soldier.owner,soldier.type),before=record.xp;
+ gainXP(soldier,target.hero?14:8);
+ const earned=Math.round(record.xp-before);
+ if(earned<=0)return;
+ const notices=state.killXP??=[];
+ notices.push({id:soldier.id,x:soldier.x,y:soldier.y,earned,at:state.remaining});
+ if(notices.length>48)notices.shift()
+}
 function formRush(p,a){
   const ids=new Set(a.ids||frontLine(p.id).map(u=>u.id)),group=frontLine(p.id).filter(u=>ids.has(u.id));if(!group.length)return;
   const c=rushCenter(group),yaw=Math.atan2(a.y-c.y,a.x-c.x),dx=Math.cos(yaw),dy=Math.sin(yaw);
@@ -8602,21 +8614,22 @@ function queueEvolution(owner,unitId,requestedType){
   companyRecord(owner,type).pending=true;
   (state.evolutionQueue??=[]).push({owner,type,...clusterFor(group),team:group[0].team})
 }
-function evolveTick(){
+function evolveTick(dt){
   const shot=state.evolutionShot;
   if(shot&&!shot.done){
-    if(shot.at-state.remaining<cineDuration)return;
+    shot.elapsed=(shot.elapsed||0)+dt;
+    if(shot.elapsed<cineDuration)return;
     const r=companyRecord(shot.owner,shot.type);
     r.evolved=true;r.pending=false;r.xp=0;r.revision++;
     const p=state.players.find(p=>p.id===shot.owner);
     const reserve=rosterFor(p).stocks[shot.type].veterans;
     for(const u of [...state.units,...reserve])if(u.owner===shot.owner&&u.type===shot.type&&u.hp>0)applyCompanyModel(u);
-    shot.done=true;return
+    shot.done=true;shot.finishedAt=state.remaining;return
   }
-  if(shot&&shot.at-state.remaining<cineDuration+1.6)return;
+  if(shot&&shot.finishedAt-state.remaining<.8)return;
   const q=state.evolutionQueue?.shift();if(!q)return;
   const group=liveCompany(q.owner).filter(u=>u.type===q.type);
-  state.evolutionShot={...q,...(group.length?clusterFor(group):{}),at:state.remaining,serial:(shot?.serial||0)+1,done:false}
+  state.evolutionShot={...q,...(group.length?clusterFor(group):{}),at:state.remaining,serial:(shot?.serial||0)+1,done:false,elapsed:0}
 }
 const outpostActionBase=action;
 action=function(id,a){
@@ -8644,8 +8657,8 @@ tick=function(dt){
       const plan=state.postPlans?.[p.id],group=liveCompany(p.id);
       if(plan&&(plan.type!==rosterFor(p).active||group.filter(inPost).length!==Math.min(plan.count,group.length)))splitPosts(p.id,plan.count,plan.first);
       launchRanks(p);
-      if(group.length)gainXP(group[0],dt*.65);
-    }evolveTick()
+      if(group.length)gainXP(group[0],dt*.12);
+    }evolveTick(0)
   }companyStep(dt);if(lessonActive&&state?.running){for(const u of state.units)if(u.hp>0&&state.companyProgress?.[u.owner]?.[u.type]?.evolved)applyCompanyModel(u)}
 };
 function showPosts(){
@@ -8707,6 +8720,12 @@ soldier=function(u){paintedSoldier(u);if(u.hp>0&&u.type==='spear'&&u.level!==3){
  if(u.type==='mace'){const g=ctx.createLinearGradient(u.x-15,0,u.x+15,0);['#cf80ff','#7ae2e1','#ffe68a','#ff8c77'].forEach((c,i)=>g.addColorStop(i/3,c));ctx.fillStyle=g;ctx.fillRect(u.x-14,u.y-10,28,5)}
 };
 let localScene=null,sceneToken='',lastCineRound=null;
+// Keep simulation and the match clock paused while the camera and effects animate.
+const battleStep=tick;
+tick=function(dt){
+ if(lessonActive&&state?.running&&state.evolutionShot&&!state.evolutionShot.done){evolveTick(dt);return}
+ battleStep(dt)
+};
 function divineLight(p,t){
  if(!p||t>.52)return;
  const fall=Math.min(1,t/.21),bottom=-30+(p.y+30)*fall;
@@ -8728,6 +8747,12 @@ function evolutionFrame(world,shot,t){
  const layout='evo:'+w+':'+h;if(world.layout!==layout){world.renderer.setPixelRatio(Math.min(1.5,devicePixelRatio||1));world.renderer.setSize(w,h,false);world.layout=layout}world.renderer.setScissorTest(false);world.renderer.setViewport(0,0,w,h);world.renderer.render(world.scene,cam);
  ctx.clearRect(0,0,W,H);ctx.save();
  divineLight(world.project(shot.x,shot.y,8,cam),t);
+ const center=world.project(shot.x,shot.y,12,cam);
+ if(center&&t>.25){
+   const phase=cfClamp((t-.25)/.75,0,1);
+   for(let i=0;i<3;i++){const r=25+phase*(145+i*36);ctx.beginPath();ctx.ellipse(center.x,center.y,r,r*.38,0,0,Math.PI*2);ctx.strokeStyle='hsla('+ (40+i*90+t*90) +' 100% 76% / '+(.75*(1-phase)) +')';ctx.lineWidth=5;ctx.stroke()}
+   if(!low)for(let i=0;i<28;i++){const angle=i*2.4+t*2,spread=28+(i%7)*10;const rise=(phase*125+i*13)%125;const x=center.x+Math.cos(angle)*spread,y=center.y+Math.sin(angle)*spread*.36-rise;ctx.fillStyle=i%3===0?'#fff8ce':'#d6b6ff';ctx.fillRect(x,y,3+i%4,3+i%4)}
+ }
  ctx.globalAlpha=cfClamp((t-.32)/.18,0,1);
  for(const u of state.units.filter(u=>u.owner===shot.owner&&u.hp>0&&u.type===shot.type&&dist(u,shot)<260)){
    const p=world.project(u.x,u.y,8,cam),head=world.project(u.x,u.y,100,cam);if(!p||!head)continue;
@@ -8742,11 +8767,11 @@ draw=function(){
  const shot=state.evolutionShot;
  if(lastCineRound!==state.round){sceneToken='';lastCineRound=state.round}
  if(shot){const token=[shot.serial,shot.owner,shot.type,shot.at].join('/');if(token!==sceneToken){
-    sceneToken=token;if(!shot.done||shot.at-state.remaining<6)localScene={shot,start:performance.now()-Math.min(1.4,Math.max(0,shot.at-state.remaining))*1000}
+    sceneToken=token;if(!shot.done)localScene={shot,start:performance.now()-(shot.elapsed||0)*1000}
  }}
  if(localScene){
    const t=(performance.now()-localScene.start)/(cineDuration*1000),s=localScene.shot;
-   if(t<1.17||(!shot?.done&&t<1.7)){const world=ensureWorld3D();$('cine-label').hidden=false;$('cine-label').textContent=evolutionName(s)+(shot?.done?' · Evolved':' · Awakening');if(world){evolutionFrame(world,s,Math.min(1,t));return}
+   if(t<1.17||!shot?.done){const world=ensureWorld3D();$('cine-label').hidden=false;$('cine-label').textContent=evolutionName(s)+(shot?.done?' · Evolved':' · Awakening');if(world){evolutionFrame(world,s,Math.min(1,t));return}
      drawCompany();const p={x:(s.x-view.x)*view.zoom+W/2,y:(s.y-view.y)*view.zoom+H/2};
      divineLight(p,t);if(t>.32){ctx.save();ctx.globalAlpha=cfClamp((t-.32)/.18,0,1);circle(p.x,p.y,70*view.zoom,'#d7a4ff40','#ffdfa6');ctx.restore()}return}
    localScene=null;tpCameraReset=true;$('cine-label').hidden=true;notifyWin('✦ '+evolutionName(s)+' awakened')
@@ -8802,7 +8827,7 @@ function startClassroomFrames(){
    const dt=Math.min(.15,(now-renderedAt)/1000);renderedAt=now;
    if(!lessonActive||!state?.running){loop(now);return}
    last=now;
-   controlHero(now);
+   if(!state.evolutionShot||state.evolutionShot.done)controlHero(now);
    if(host){
      if(session)advanceOnlineClock();else tick(dt);
      if(practice&&now-aiAt>2600){ai();aiAt=now}
@@ -8878,7 +8903,7 @@ function expeditionStep(dt){
  }
 }
 const fieldStep=tick;
-tick=function(dt){if(lessonActive&&state?.running&&(host||directPlaying()))expeditionStep(dt);fieldStep(dt)};
+tick=function(dt){if(lessonActive&&state?.running&&(!state.evolutionShot||state.evolutionShot.done)&&(host||directPlaying()))expeditionStep(dt);fieldStep(dt)};
 const fieldStats=stats;
 stats=function(u){
  const s=fieldStats(u);if(!state?.expedition||u.hero)return s;
@@ -8942,6 +8967,14 @@ draw=function(){
  const cam=rushView?.camera||(firstPerson&&myHero()?.hp>0&&crownGL?.activeCamera);
  const project=(x,y,height)=>cam?crownGL.project(x,y,height,cam):{x:(x-view.x)*view.zoom+W/2,y:(y-view.y)*view.zoom+H/2};
  ctx.save();
+ for(const notice of state.killXP||[]){
+   const age=notice.at-state.remaining;if(age<0||age>1.4)continue;
+   const actor=state.units.find(u=>u.id===notice.id)||notice,p=project(actor.x,actor.y,135);
+   if(!p)continue;
+   ctx.save();ctx.globalAlpha=Math.min(1,(1.4-age)/.4);
+   const rise=matchMedia('(prefers-reduced-motion: reduce)').matches?0:age*36;
+   label('+'+notice.earned+' XP',p.x,p.y-(cam?0:64)-rise,26,'#ffe47d');ctx.restore()
+ }
  for(const site of state.relicSites||[]){if(site.taken)continue;const p=project(site.x,site.y,65);if(!p)continue;
   const r=relics[site.kind];if(!cam)circle(p.x,p.y,64*view.zoom,r.color+'24',r.color);
   label('◆ '+r.name,p.x,p.y,23,r.color)
@@ -9112,7 +9145,7 @@ function runOrder(o,rewind){
  const frame=poseHistory.find(f=>f.t>=o.viewTick);
  if(frame)for(const u of [...state.heroes,...state.units]){const p=frame.positions.get(u.id);if(!p||u.owner===o.slot||u.hp<=0)continue;old.push([u,u.x,u.y,p]);u.x=p[0];u.y=p[1]}
  }
- try{action(o.slot,o.a)}finally{for(const [u,x,y,p] of old){u.x=x+(u.x-p[0]);u.y=y+(u.y-p[1])}}
+ try{if(!state.evolutionShot||state.evolutionShot.done)action(o.slot,o.a)}finally{for(const [u,x,y,p] of old){u.x=x+(u.x-p[0]);u.y=y+(u.y-p[1])}}
 }
 function simStep(orders){
  worldTick++;let seed=(Math.imul(worldTick,2654435761)^0x872ad123)>>>0;
@@ -9129,7 +9162,7 @@ function sendCorrections(peers){
  const list=state.units,v=new Int32Array(1+4*list.length);v[0]=worldTick;
  list.forEach((u,i)=>v.set([u.id,Math.round(u.x*8),Math.round(u.y*8),Math.round(u.hp*16)],1+i*4));
  const b=new Uint8Array(4+v.byteLength);b[0]=4;b.set(new Uint8Array(v.buffer),4);
- const status=jsonPacket(5,{remaining:state.remaining,players:state.players,kings:state.kings,points:state.points,winner:state.winner,running:state.running,gifts:state.gifts,companyProgress:state.companyProgress,relicWaveAt:state.relicWaveAt,relicSites:state.relicSites,companyRelics:state.companyRelics});
+ const status=jsonPacket(5,{remaining:state.remaining,players:state.players,kings:state.kings,points:state.points,winner:state.winner,running:state.running,gifts:state.gifts,companyProgress:state.companyProgress,killXP:state.killXP,evolutionShot:state.evolutionShot,relicWaveAt:state.relicWaveAt,relicSites:state.relicSites,companyRelics:state.companyRelics});
  for(const p of peers){packet(p,b);packet(p,status)}
 }
 let streamOrders=[];
@@ -9271,7 +9304,7 @@ command=function(a){
 };
 // Final wire dispatch receives normalized gameplay commands from all input paths.
 function dispatchRoomInput(a){
- if(me<0)return;if(!session||!state?.classroom||!state.running){if(host)action(me,a);else if(session)roomAPI('command',{...session,a}).catch(()=>{});return}
+ if(me<0||lessonActive&&state?.evolutionShot&&!state.evolutionShot.done)return;if(!session||!state?.classroom||!state.running){if(host)action(me,a);else if(session)roomAPI('command',{...session,a}).catch(()=>{});return}
  const now=performance.now(),peer=roomLink(0),direct=directPlaying();
  if(a.kind==='heroMove'){const signature=JSON.stringify(a);
  if(signature===lastMotion&&now-moveSentAt<230)return;
